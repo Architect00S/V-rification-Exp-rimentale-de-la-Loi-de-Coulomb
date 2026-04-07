@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Architect Lab - Simulation Loi de Coulomb</title>
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/3.9.1/chart.min.js"></script>
+
+    <style>
+        /* Protection contre la sélection de texte */
+        * { -webkit-user-select: none; -moz-user-select: none; -ms-user-select: none; user-select: none; }
+        input[type="range"] { -webkit-user-select: auto; user-select: auto; }
+
+        :root { --blue: #0056b3; --green: #28a745; --gray: #f4f7f6; }
+        body { font-family: 'Segoe UI', Tahoma, sans-serif; background-color: var(--gray); margin: 20px; color: #333; }
+        .container { max-width: 1100px; margin: auto; background: white; padding: 25px; border-radius: 15px; box-shadow: 0 10px 30px rgba(0,0,0,0.1); position: relative; }
+        
+        /* Filigrane de propriété */
+        .container::before {
+            content: "Architect Lab - Propriété Exclusive";
+            position: absolute; top: 10px; right: 20px; font-size: 10px; color: rgba(0,0,0,0.1); pointer-events: none;
+        }
+
+        h1 { color: var(--blue); text-align: center; border-bottom: 2px solid var(--blue); padding-bottom: 10px; }
+        .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 30px; margin-top: 20px; }
+        .panel { background: #fff; border: 1px solid #ddd; padding: 20px; border-radius: 10px; }
+        .control-group { margin-bottom: 20px; }
+        label { font-weight: bold; display: block; margin-bottom: 8px; color: #555; }
+        .value-display { font-family: monospace; font-size: 1.1em; color: #007bff; font-weight: bold; }
+        
+        .visual-box { height: 200px; background: #e9ecef; border-radius: 8px; display: flex; align-items: center; justify-content: center; position: relative; border: 2px inset #ddd; overflow: hidden; }
+        .sphere { width: 30px; height: 30px; border-radius: 50%; position: absolute; transition: transform 0.2s; }
+        #sphere1 { background: radial-gradient(circle at 10px 10px, #ff4d4d, #990000); }
+        #sphere2 { background: radial-gradient(circle at 10px 10px, #4d79ff, #001a66); }
+        
+        .results { margin-top: 20px; padding: 15px; background: #d4edda; border-radius: 8px; border-left: 5px solid var(--green); }
+        .btn { display: inline-block; padding: 10px 20px; background: var(--blue); color: white; border: none; border-radius: 5px; cursor: pointer; font-weight: bold; margin-top: 10px; }
+        #chartArea { height: 300px; margin-top: 20px; }
+        
+        /* Protection visuelle des données du tableau */
+        table { width: 100%; border-collapse: collapse; margin-top: 15px; pointer-events: none; }
+        th, td { border: 1px solid #dee2e6; padding: 8px; text-align: center; }
+    </style>
+</head>
+<body oncontextmenu="return false;"> <div class="container">
+    <h1>Vérification Expérimentale de la Loi de Coulomb</h1>
+
+    <div class="grid">
+        <div class="panel">
+            <div class="control-group">
+                <label>Haute Tension (kV) : <span id="htDisp" class="value-display">15</span> kV</label>
+                <input type="range" id="htIn" min="-20" max="25" value="15" step="5">
+            </div>
+
+            <div class="control-group">
+                <label>Distance r (mm) : <span id="rDisp" class="value-display">130</span> mm</label>
+                <input type="range" id="rIn" min="110" max="200" value="130" step="10">
+            </div>
+
+            <div class="visual-box">
+                <div id="sphere1" class="sphere"></div>
+                <div id="sphere2" class="sphere"></div>
+            </div>
+
+            <button class="btn" id="btnRec">Enregistrer la mesure</button>
+            <button class="btn" style="background:#6c757d" id="btnRes">Effacer les données</button>
+        </div>
+
+        <div class="panel">
+            <h3>Données Sécurisées</h3>
+            <div class="results">
+                <p>Capacité C = <strong>10 nF</strong></p>
+                <p>Charge Q = <span id="qCalc" class="value-display">0</span> nC</p>
+                <p>Force F = <span id="fCalc" class="value-display">0</span> µN</p>
+            </div>
+            <table id="mainTab">
+                <thead>
+                    <tr><th>HT (kV)</th><th>r (mm)</th><th>Q (nC)</th><th>F (µN)</th></tr>
+                </thead>
+                <tbody id="dataBody"></tbody>
+            </table>
+        </div>
+    </div>
+    <div id="chartArea"><canvas id="cChart"></canvas></div>
+</div>
+
+<script>
+/**
+ * ARCHITECT LAB - PROTECTION PROTOCOL
+ * Ce script utilise une fermeture (closure) pour isoler les variables 
+ * et empêcher leur modification via la console du navigateur.
+ */
+(function() {
+    'use strict';
+
+    // Constantes physiques immuables (gelées)
+    const PHYS_CONST = Object.freeze({
+        K: 8.987e9,
+        C: 10e-9,
+        SCALE: 0.8
+    });
+
+    let _data = [];
+    let _chart = null;
+
+    // Protection contre le débogage (Anti-Console)
+    setInterval(() => {
+        const start = Date.now();
+        debugger; // Si la console est ouverte, le code s'arrête ici
+        if (Date.now() - start > 100) {
+            console.clear();
+            document.body.innerHTML = "<h1>Action Non Autorisée - Accès Verrouillé</h1>";
+        }
+    }, 1000);
+
+    const update = () => {
+        const ht = parseFloat(document.getElementById('htIn').value);
+        const r_mm = parseFloat(document.getElementById('rIn').value);
+        const r_m = r_mm / 1000;
+
+        document.getElementById('htDisp').innerText = ht;
+        document.getElementById('rDisp').innerText = r_mm;
+
+        // Logique de calcul isolée
+        const Um = ht * 0.5;
+        const Q = PHYS_CONST.C * Um;
+        const Q_nc = (Q * 1e9).toFixed(2);
+        const F = (PHYS_CONST.K * Math.abs(Q * Q)) / (r_m * r_m);
+        const F_uN = (F * 1e6).toFixed(2);
+
+        document.getElementById('qCalc').innerText = Q_nc;
+        document.getElementById('fCalc').innerText = F_uN;
+
+        const box = document.querySelector('.visual-box');
+        const centerX = box.offsetWidth / 2;
+        
+        document.getElementById('sphere1').style.left = (centerX - (r_mm * PHYS_CONST.SCALE) / 2) + "px";
+        document.getElementById('sphere2').style.left = (centerX + (r_mm * PHYS_CONST.SCALE) / 2) + "px";
+        document.getElementById('sphere1').style.background = ht >= 0 ? 
+            'radial-gradient(circle at 10px 10px, #ff4d4d, #990000)' : 
+            'radial-gradient(circle at 10px 10px, #4d79ff, #001a66)';
+    };
+
+    const addMeasure = () => {
+        const ht = document.getElementById('htIn').value;
+        const r = document.getElementById('rIn').value;
+        const q = document.getElementById('qCalc').innerText;
+        const f = document.getElementById('fCalc').innerText;
+
+        _data.push({ht, r, q, f});
+        
+        const row = `<tr><td>${ht}</td><td>${r}</td><td>${q}</td><td>${f}</td></tr>`;
+        document.getElementById('dataBody').insertAdjacentHTML('beforeend', row);
+        drawChart();
+    };
+
+    const drawChart = () => {
+        const ctx = document.getElementById('cChart').getContext('2d');
+        if (_chart) _chart.destroy();
+
+        _chart = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: _data.map((_, i) => `M${i+1}`),
+                datasets: [{
+                    label: 'Force (µN)',
+                    data: _data.map(m => m.f),
+                    borderColor: '#007bff',
+                    fill: false
+                }]
+            },
+            options: { responsive: true, maintainAspectRatio: false }
+        });
+    };
+
+    // Event Listeners sécurisés
+    document.getElementById('htIn').addEventListener('input', update);
+    document.getElementById('rIn').addEventListener('input', update);
+    document.getElementById('btnRec').addEventListener('click', addMeasure);
+    document.getElementById('btnRes').addEventListener('click', () => {
+        _data = [];
+        document.getElementById('dataBody').innerHTML = "";
+        drawChart();
+    });
+
+    update();
+})();
+</script>
+</body>
+</html>
